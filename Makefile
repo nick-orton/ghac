@@ -16,4 +16,5 @@ clean:
 	rm -f ghac
 
 install: build
+	mkdir -p ${DESTDIR}${BINDIR}
 	install -m 555 ghac ${DESTDIR}${BINDIR}/ghac
