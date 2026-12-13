@@ -26,6 +26,7 @@ func TestScreenSwitching(t *testing.T) {
 		{"key 1 switches to volume", "1", screenVolume},
 		{"key 2 switches to playlist", "2", screenPlaylist},
 		{"key 3 switches to navigator", "3", screenNavigator},
+		{"key 4 switches to radio", "4", screenRadio},
 	}
 
 	for _, tt := range tests {
@@ -71,6 +72,7 @@ func TestHelpEscClosesModal(t *testing.T) {
 		{"from volume", "1", screenVolume},
 		{"from playlist", "2", screenPlaylist},
 		{"from navigator", "3", screenNavigator},
+		{"from radio", "4", screenRadio},
 	}
 
 	for _, tt := range origins {

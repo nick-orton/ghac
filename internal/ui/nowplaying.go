@@ -13,16 +13,35 @@ type PlayerState struct {
 	Title         string
 	Artist        string
 	Album         string
+	StationName   string // radio station name (from radio list or ICY Name)
 	File          string // fallback when metadata absent
 	Elapsed       time.Duration
 	TotalDuration time.Duration
 	Random        bool // true when MPD random (shuffle) mode is active
 }
 
-// displayName returns the best available label for the current song.
-// Prefers "Title – Artist – Album", degrades gracefully when fields are absent,
-// and falls back to filename when no metadata is available.
+// isLiveStream reports whether the current item is a live radio/HTTP stream
+// with no fixed total duration.
+func (p PlayerState) isLiveStream() bool {
+	if p.TotalDuration > 0 {
+		return false
+	}
+	return p.StationName != "" ||
+		strings.HasPrefix(p.File, "http://") ||
+		strings.HasPrefix(p.File, "https://")
+}
+
+// displayName returns the best available label for the current song or stream.
+// For radio streams it prefers "StationName – Title" (or "StationName" alone).
+// For library tracks it prefers "Title – Artist – Album", degrades gracefully
+// when fields are absent, and falls back to filename when no metadata is available.
 func (p PlayerState) displayName() string {
+	if p.StationName != "" {
+		if p.Title != "" && p.Title != p.StationName {
+			return p.StationName + symSeparator + p.Title
+		}
+		return p.StationName
+	}
 	if p.Title != "" && p.Artist != "" && p.Album != "" {
 		return p.Title + symSeparator + p.Artist + symSeparator + p.Album
 	}
@@ -63,6 +82,21 @@ func NowPlayingView(state PlayerState, width int) string {
 	}
 
 	name := state.displayName()
+	if state.isLiveStream() {
+		timeRaw := "LIVE  " + formatTime(state.Elapsed)
+		// overhead: randomIndicator + icon(1) + space(1) + space(1) + time
+		overhead := len(randomIndicator) + 1 + 1 + 1 + len(timeRaw)
+		if overhead >= width {
+			line := fmt.Sprintf("%-*s", width, randomIndicator+stateIcon+" "+name)
+			return styleNowPlaying.Render(truncate(line, width))
+		}
+		nameWidth := width - overhead
+		name = truncate(name, nameWidth)
+		name = fmt.Sprintf("%-*s", nameWidth, name)
+		line := randomIndicator + stateIcon + " " + name + " " + styleTime.Render(timeRaw)
+		return styleNowPlaying.Render(line)
+	}
+
 	// timeRaw is used for layout width calculation (no ANSI codes).
 	// The styled version is used in the final rendered line.
 	timeRaw := formatTime(state.Elapsed) + " / " + formatTime(state.TotalDuration)

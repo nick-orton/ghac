@@ -1,9 +1,12 @@
 package mpd
 
 import (
+	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -11,10 +14,10 @@ import (
 )
 
 // Client wraps two gompd connections: one for commands and one for idle
-// watching. The command connection must not be shared with any goroutine;
-// it is called synchronously from the Bubble Tea Update loop. The idle
-// connection is used exclusively by the ListenIdle goroutine.
+// watching. Command calls are serialized by mu and automatically reconnect if
+// MPD closes an idle command connection (MPD's default timeout is 60s).
 type Client struct {
+	mu   sync.Mutex
 	cmd  *gompd.Client
 	idle *gompd.Watcher
 	addr string
@@ -29,7 +32,7 @@ func Connect(addr string) (*Client, error) {
 		return nil, fmt.Errorf("mpd command connection: %w", err)
 	}
 
-	idle, err := gompd.NewWatcher("tcp", addr, "", "player", "playlist", "options")
+	idle, err := gompd.NewWatcher("tcp", addr, "", "player", "playlist", "options", "stored_playlist")
 	if err != nil {
 		_ = cmd.Close()
 		return nil, fmt.Errorf("mpd idle connection: %w", err)
@@ -41,12 +44,43 @@ func Connect(addr string) (*Client, error) {
 // Close closes both MPD connections.
 func (c *Client) Close() {
 	_ = c.idle.Close()
+	c.mu.Lock()
 	_ = c.cmd.Close()
+	c.mu.Unlock()
+}
+
+// do runs fn against the command connection. If fn fails with a transport
+// error (such as broken pipe or EOF after MPD's idle timeout) rather than an
+// MPD protocol error, do transparently redials the command connection and
+// retries fn once.
+func (c *Client) do(fn func(*gompd.Client) error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	err := fn(c.cmd)
+	if err == nil {
+		return nil
+	}
+	var mpdErr gompd.Error
+	if errors.As(err, &mpdErr) {
+		return err
+	}
+
+	// Transport error — redial and retry once.
+	newCmd, dialErr := gompd.Dial("tcp", c.addr)
+	if dialErr != nil {
+		return err
+	}
+	_ = c.cmd.Close()
+	c.cmd = newCmd
+	return fn(c.cmd)
 }
 
 // Ping sends a no-op command to keep the command connection alive.
 func (c *Client) Ping() error {
-	return c.cmd.Ping()
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Ping()
+	})
 }
 
 // Status returns the current player state as a MsgPlayerState.
@@ -56,7 +90,12 @@ func (c *Client) Status() (MsgPlayerState, error) {
 
 // CurrentSong returns metadata for the currently playing song.
 func (c *Client) CurrentSong() (Song, error) {
-	attrs, err := c.cmd.CurrentSong()
+	var attrs gompd.Attrs
+	err := c.do(func(cmd *gompd.Client) error {
+		var e error
+		attrs, e = cmd.CurrentSong()
+		return e
+	})
 	if err != nil {
 		return Song{}, fmt.Errorf("mpd CurrentSong: %w", err)
 	}
@@ -67,17 +106,26 @@ func (c *Client) CurrentSong() (Song, error) {
 // it begins from the current position (or the first song).
 func (c *Client) Play() error {
 	// MPD's `play` without a position resumes where it left off.
-	return c.cmd.Play(-1)
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Play(-1)
+	})
 }
 
 // Pause pauses playback. Has no effect when already paused.
 func (c *Client) Pause() error {
-	return c.cmd.Pause(true)
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Pause(true)
+	})
 }
 
 // PlaylistInfo returns all songs currently in the MPD playback queue.
 func (c *Client) PlaylistInfo() ([]PlaylistEntry, error) {
-	attrs, err := c.cmd.PlaylistInfo(-1, -1)
+	var attrs []gompd.Attrs
+	err := c.do(func(cmd *gompd.Client) error {
+		var e error
+		attrs, e = cmd.PlaylistInfo(-1, -1)
+		return e
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mpd PlaylistInfo: %w", err)
 	}
@@ -94,29 +142,42 @@ func (c *Client) PlaylistInfo() ([]PlaylistEntry, error) {
 
 // PlayAt starts playing the song at the given 0-indexed playlist position.
 func (c *Client) PlayAt(pos int) error {
-	return c.cmd.Play(pos)
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Play(pos)
+	})
 }
 
 // Delete removes the song at the given 0-indexed playlist position.
 func (c *Client) Delete(pos int) error {
-	return c.cmd.Delete(pos, -1)
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Delete(pos, -1)
+	})
 }
 
 // Clear removes all songs from the playlist and stops playback.
 func (c *Client) Clear() error {
-	return c.cmd.Clear()
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Clear()
+	})
 }
 
 // Move moves the song at position from to position to in the playlist.
 func (c *Client) Move(from, to int) error {
-	return c.cmd.Move(from, -1, to)
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Move(from, -1, to)
+	})
 }
 
 // ListInfo lists the contents of the directory at path. Use an empty string
 // for the root of the music library. Playlist entries in the response are
 // skipped. Note: gompd's ListInfo lowercases all attribute keys.
 func (c *Client) ListInfo(path string) ([]DirEntry, error) {
-	attrs, err := c.cmd.ListInfo(path)
+	var attrs []gompd.Attrs
+	err := c.do(func(cmd *gompd.Client) error {
+		var e error
+		attrs, e = cmd.ListInfo(path)
+		return e
+	})
 	if err != nil {
 		return nil, fmt.Errorf("mpd ListInfo: %w", err)
 	}
@@ -152,20 +213,137 @@ func (c *Client) ListInfo(path string) ([]DirEntry, error) {
 // Add appends the song or directory at uri to the MPD playback queue.
 // MPD enqueues directories recursively.
 func (c *Client) Add(uri string) error {
-	return c.cmd.Add(uri)
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Add(uri)
+	})
 }
 
 // Random sets MPD's random (shuffle) mode on or off.
 func (c *Client) Random(on bool) error {
-	return c.cmd.Random(on)
+	return c.do(func(cmd *gompd.Client) error {
+		return cmd.Random(on)
+	})
 }
 
 // UpdateLibrary sends the MPD update command for the given URI (directory
 // path relative to the music root). An empty string triggers a full library
 // rescan. The MPD job ID is discarded; the caller does not need to track it.
 func (c *Client) UpdateLibrary(uri string) error {
-	_, err := c.cmd.Update(uri)
-	return err
+	return c.do(func(cmd *gompd.Client) error {
+		_, err := cmd.Update(uri)
+		return err
+	})
+}
+
+// ListRadioStations returns all MPD stored playlists prefixed with
+// RadioPlaylistPrefix, sorted alphabetically by display name.
+func (c *Client) ListRadioStations() ([]RadioStation, error) {
+	var playlists []gompd.Attrs
+	err := c.do(func(cmd *gompd.Client) error {
+		var e error
+		playlists, e = cmd.ListPlaylists()
+		return e
+	})
+	if err != nil {
+		return nil, fmt.Errorf("mpd ListPlaylists: %w", err)
+	}
+	stations := make([]RadioStation, 0)
+	for _, p := range playlists {
+		plName := p["playlist"]
+		if !strings.HasPrefix(plName, RadioPlaylistPrefix) {
+			continue
+		}
+		displayName := strings.TrimPrefix(plName, RadioPlaylistPrefix)
+		if displayName == "" {
+			continue
+		}
+		var url string
+		var contents []gompd.Attrs
+		if err := c.do(func(cmd *gompd.Client) error {
+			var e error
+			contents, e = cmd.PlaylistContents(plName)
+			return e
+		}); err == nil && len(contents) > 0 {
+			url = contents[0]["file"]
+		}
+		stations = append(stations, RadioStation{
+			Name:         displayName,
+			PlaylistName: plName,
+			URL:          url,
+		})
+	}
+	sort.Slice(stations, func(i, j int) bool {
+		return strings.ToLower(stations[i].Name) < strings.ToLower(stations[j].Name)
+	})
+	return stations, nil
+}
+
+// PlayRadioStation clears the current playback queue, loads the stored
+// playlist for the station, and starts playback at position 0.
+func (c *Client) PlayRadioStation(playlistName string) error {
+	if err := c.do(func(cmd *gompd.Client) error {
+		return cmd.Clear()
+	}); err != nil {
+		return fmt.Errorf("mpd Clear: %w", err)
+	}
+	if err := c.do(func(cmd *gompd.Client) error {
+		return cmd.PlaylistLoad(playlistName, -1, -1)
+	}); err != nil {
+		return fmt.Errorf("mpd PlaylistLoad: %w", err)
+	}
+	if err := c.do(func(cmd *gompd.Client) error {
+		return cmd.Play(0)
+	}); err != nil {
+		return fmt.Errorf("mpd Play: %w", err)
+	}
+	return nil
+}
+
+// AddRadioStation creates a new stored playlist named "radio: <name>" with the
+// given stream URL.
+func (c *Client) AddRadioStation(name, url string) error {
+	plName := RadioPlaylistPrefix + name
+	if err := c.do(func(cmd *gompd.Client) error {
+		return cmd.PlaylistAdd(plName, url)
+	}); err != nil {
+		return fmt.Errorf("mpd PlaylistAdd: %w", err)
+	}
+	return nil
+}
+
+// UpdateRadioStation updates an existing radio station's name and/or stream URL.
+func (c *Client) UpdateRadioStation(oldPlaylistName, newName, oldURL, newURL string) error {
+	newPlaylistName := RadioPlaylistPrefix + newName
+	if newPlaylistName != oldPlaylistName {
+		if err := c.do(func(cmd *gompd.Client) error {
+			return cmd.PlaylistRename(oldPlaylistName, newPlaylistName)
+		}); err != nil {
+			return fmt.Errorf("mpd PlaylistRename: %w", err)
+		}
+	}
+	if newURL != oldURL {
+		if err := c.do(func(cmd *gompd.Client) error {
+			return cmd.PlaylistClear(newPlaylistName)
+		}); err != nil {
+			return fmt.Errorf("mpd PlaylistClear: %w", err)
+		}
+		if err := c.do(func(cmd *gompd.Client) error {
+			return cmd.PlaylistAdd(newPlaylistName, newURL)
+		}); err != nil {
+			return fmt.Errorf("mpd PlaylistAdd: %w", err)
+		}
+	}
+	return nil
+}
+
+// RemoveRadioStation deletes the stored playlist for the given radio station.
+func (c *Client) RemoveRadioStation(playlistName string) error {
+	if err := c.do(func(cmd *gompd.Client) error {
+		return cmd.PlaylistRemove(playlistName)
+	}); err != nil {
+		return fmt.Errorf("mpd PlaylistRemove: %w", err)
+	}
+	return nil
 }
 
 // mpdBase returns the final path segment of an MPD URI, which always uses
@@ -195,6 +373,12 @@ func (c *Client) ListenIdle() tea.Cmd {
 					return MsgError{Err: err}
 				}
 				return MsgPlaylistChanged{Entries: entries}
+			case "stored_playlist":
+				stations, err := c.ListRadioStations()
+				if err != nil {
+					return MsgError{Err: err}
+				}
+				return MsgRadioStationsChanged{Stations: stations}
 			default: // "player" and other subsystems map to player state
 				state, err := c.queryPlayerState()
 				if err != nil {
@@ -214,7 +398,12 @@ func (c *Client) ListenIdle() tea.Cmd {
 // queryPlayerState fetches status + current song from the command connection
 // and assembles a MsgPlayerState.
 func (c *Client) queryPlayerState() (MsgPlayerState, error) {
-	status, err := c.cmd.Status()
+	var status gompd.Attrs
+	err := c.do(func(cmd *gompd.Client) error {
+		var e error
+		status, e = cmd.Status()
+		return e
+	})
 	if err != nil {
 		return MsgPlayerState{}, fmt.Errorf("mpd Status: %w", err)
 	}
@@ -240,6 +429,7 @@ func (c *Client) queryPlayerState() (MsgPlayerState, error) {
 		TotalDuration: parseDuration(status["duration"]),
 		SongPos:       songPos,
 		Random:        status["random"] == "1",
+		Error:         status["error"],
 	}, nil
 }
 
@@ -250,6 +440,7 @@ func songFromAttrs(attrs gompd.Attrs) Song {
 		Title:  attrs["Title"],
 		Artist: attrs["Artist"],
 		Album:  attrs["Album"],
+		Name:   attrs["Name"],
 		File:   attrs["file"],
 	}
 }

@@ -101,6 +101,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	initialRadio, err := mpdClient.ListRadioStations()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ghac: cannot list MPD radio stations: %v\n", err)
+		os.Exit(1)
+	}
+
 	snapAddr := fmt.Sprintf("%s:%d", cfg.SnapServer.IP, cfg.SnapServer.Port)
 	snapClient, err := snapcast.Connect(snapAddr)
 	if err != nil {
@@ -116,13 +122,14 @@ func main() {
 	}
 
 	m := ui.New(ui.NewParams{
-		MPD:         mpdClient,
-		MPDState:    initialState,
-		Snapcast:    snapClient,
-		SnapClients: snapClients,
-		Playlist:    initialPlaylist,
-		NavEntries:  initialNav,
-		ThemeIdx:    themeIdx,
+		MPD:           mpdClient,
+		MPDState:      initialState,
+		Snapcast:      snapClient,
+		SnapClients:   snapClients,
+		Playlist:      initialPlaylist,
+		NavEntries:    initialNav,
+		RadioStations: initialRadio,
+		ThemeIdx:      themeIdx,
 	})
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {

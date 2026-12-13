@@ -19,6 +19,7 @@ const (
 	screenVolume screenID = iota
 	screenPlaylist
 	screenNavigator
+	screenRadio
 )
 
 // screen is implemented by every sub-screen. It lets the root model dispatch
@@ -62,6 +63,7 @@ type Model struct {
 	totalDuration  time.Duration
 	currentSongPos int  // 0-indexed playlist position; -1 if none playing
 	randomOn       bool // true when MPD random (shuffle) mode is active
+	pingTicks      int  // counts 1s ticks to keep MPD command connection alive
 
 	// errMsg is set on fatal errors; View() shows it and Update() quits.
 	errMsg string
@@ -74,13 +76,14 @@ type Model struct {
 // NewParams holds all dependencies and initial state for New(). Using a struct
 // avoids a long positional parameter list and makes call sites self-documenting.
 type NewParams struct {
-	MPD         *mpd.Client
-	MPDState    mpd.MsgPlayerState
-	Snapcast    *snapcast.Client
-	SnapClients []snapcast.SnapClient
-	Playlist    []mpd.PlaylistEntry
-	NavEntries  []mpd.DirEntry // initial listing of the music library root
-	ThemeIdx    int            // index into Themes; 0 = default
+	MPD           *mpd.Client
+	MPDState      mpd.MsgPlayerState
+	Snapcast      *snapcast.Client
+	SnapClients   []snapcast.SnapClient
+	Playlist      []mpd.PlaylistEntry
+	NavEntries    []mpd.DirEntry     // initial listing of the music library root
+	RadioStations []mpd.RadioStation // initial radio stations from MPD stored playlists
+	ThemeIdx      int                // index into Themes; 0 = default
 }
 
 // New creates a new root model with the Player Volume screen active.
@@ -106,6 +109,7 @@ func New(p NewParams) Model {
 			newVolumeScreen(p.Snapcast, p.SnapClients),
 			newPlaylistScreen(p.MPD, p.Playlist, p.MPDState.SongPos),
 			newNavigatorScreen(p.MPD, p.NavEntries).withPlaylist(p.Playlist),
+			newRadioScreen(p.MPD, p.RadioStations, p.MPDState.Song.File),
 		},
 		help: newHelpScreen(),
 	}
@@ -155,9 +159,24 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case mpd.MsgRadioStationsChanged:
+		m = m.broadcastToScreens(msg)
+		// Re-subscribe to the next idle event.
+		if m.mpdClient != nil {
+			return m, m.mpdClient.ListenIdle()
+		}
+		return m, nil
+
 	case mpd.MsgTick:
 		if m.playerStatus == "play" {
 			m.elapsed += time.Second
+		}
+		m.pingTicks++
+		if m.pingTicks >= 30 {
+			m.pingTicks = 0
+			if m.mpdClient != nil {
+				_ = m.mpdClient.Ping()
+			}
 		}
 		return m, mpd.TickCmd()
 
@@ -224,6 +243,7 @@ func (m Model) View() string {
 		Title:         m.currentSong.Title,
 		Artist:        m.currentSong.Artist,
 		Album:         m.currentSong.Album,
+		StationName:   m.stationNameFor(m.currentSong),
 		File:          m.currentSong.File,
 		Elapsed:       m.elapsed,
 		TotalDuration: m.totalDuration,
@@ -411,6 +431,22 @@ func borderBox(title, content string, width, fallbackWidth int) string {
 	}
 	b.WriteString(bottom)
 	return b.String()
+}
+
+// stationNameFor resolves a display name for a radio stream by matching the
+// stream URL against the Radio tab's station list, falling back to MPD's ICY
+// Name attribute when available.
+func (m Model) stationNameFor(song mpd.Song) string {
+	if song.File != "" && int(screenRadio) < len(m.screens) {
+		if rs, ok := m.screens[screenRadio].(radioScreen); ok {
+			for _, st := range rs.stations {
+				if st.URL != "" && st.URL == song.File {
+					return st.Name
+				}
+			}
+		}
+	}
+	return song.Name
 }
 
 // tabStripView renders the tab bar showing all screens with the active one

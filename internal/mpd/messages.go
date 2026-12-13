@@ -6,12 +6,31 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// Song holds metadata for a single track.
+// RadioPlaylistPrefix is the MPD stored playlist name prefix used to identify
+// radio stations. Each station is stored on the MPD server as a single-entry
+// stored playlist named "radio: <Name>" containing the stream URL.
+const RadioPlaylistPrefix = "radio: "
+
+// Song holds metadata for a single track or stream.
 type Song struct {
 	Title  string
 	Artist string
 	Album  string
+	Name   string // Icecast/Shoutcast station name (icy-name) for radio streams
 	File   string // fallback display when metadata is absent
+}
+
+// RadioStation represents a radio station backed by an MPD stored playlist.
+type RadioStation struct {
+	Name         string // display name (without RadioPlaylistPrefix)
+	PlaylistName string // full MPD stored playlist name
+	URL          string // stream URL (first entry in the stored playlist)
+}
+
+// MsgRadioStationsChanged is emitted when MPD's stored_playlist subsystem
+// reports a change (station added, renamed, edited, or deleted on any client).
+type MsgRadioStationsChanged struct {
+	Stations []RadioStation
 }
 
 // PlaylistEntry is one song in the MPD playback queue.
@@ -27,8 +46,9 @@ type MsgPlayerState struct {
 	Song          Song
 	Elapsed       time.Duration
 	TotalDuration time.Duration
-	SongPos       int  // 0-indexed position of current song; -1 if none playing
-	Random        bool // true when MPD random (shuffle) mode is on
+	SongPos       int    // 0-indexed position of current song; -1 if none playing
+	Random        bool   // true when MPD random (shuffle) mode is on
+	Error         string // MPD status["error"], non-empty when playback failed
 }
 
 // MsgPlaylistChanged is emitted when the MPD playlist is modified.

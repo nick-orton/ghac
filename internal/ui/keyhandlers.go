@@ -23,11 +23,16 @@ var keyHandlers = []keyHandler{
 	handleScreenSwitch,
 }
 
-// handleQuit handles q and ctrl+c, which always quit regardless of modal state.
+// handleQuit handles ctrl+c (always quits) and q (quits unless the active
+// screen is capturing text/confirmation input, e.g. a rename or add modal).
 func handleQuit(m Model, msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 	switch msg.String() {
-	case "q", "ctrl+c":
+	case "ctrl+c":
 		return m, tea.Quit, true
+	case "q":
+		if !m.screens[m.activeScreen].capturesAllInput() {
+			return m, tea.Quit, true
+		}
 	}
 	return m, nil, false
 }
@@ -144,7 +149,7 @@ func handleMediaKeys(m Model, msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 	return m, nil, false
 }
 
-// handleScreenSwitch routes 1/2/3 to the corresponding screen.
+// handleScreenSwitch routes 1/2/3/4 to the corresponding screen.
 func handleScreenSwitch(m Model, msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "1":
@@ -155,6 +160,9 @@ func handleScreenSwitch(m Model, msg tea.KeyMsg) (Model, tea.Cmd, bool) {
 		return m, nil, true
 	case "3":
 		m.activeScreen = screenNavigator
+		return m, nil, true
+	case "4":
+		m.activeScreen = screenRadio
 		return m, nil, true
 	}
 	return m, nil, false

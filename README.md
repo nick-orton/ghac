@@ -65,6 +65,7 @@ or invalid it prints an error to stderr and exits with a non-zero status.
 | `1`      | Switch to Player Volume screen      |
 | `2`      | Switch to Playlist Control screen   |
 | `3`      | Switch to Library Navigator screen  |
+| `4`      | Switch to Radio screen              |
 | `?`      | Toggle help overlay                 |
 | `ctrl+t` | Open theme selector                 |
 | `p`      | Toggle play / pause                 |
@@ -114,6 +115,21 @@ client.
 | `space`      | Toggle selection on entry under cursor     |
 | `x`          | Remove selected file(s) from playlist      |
 | `enter`      | Enqueue selected entries (or cursor entry) |
+
+**Radio (4)** — Browse, tune into, and manage internet radio stations stored on
+the MPD server as `radio: <Name>` stored playlists (synced automatically across
+all connected `ghac` clients).
+
+| Key          | Action                                     |
+| ------------ | ------------------------------------------ |
+| `j/k`        | Move cursor down / up                      |
+| `gg/G`       | Move cursor to top / bottom                |
+| `f <letter>` | Jump to first station starting with letter |
+| `Ctrl-D/U`   | Move cursor down / up half a page          |
+| `enter`      | Clear queue and play station under cursor  |
+| `a`          | Add a new radio station                    |
+| `e`          | Edit focused station name and URL          |
+| `x`          | Delete focused station (with confirmation) |
 
 **Help (?)** — Quick-reference for all keybindings. Appears as a modal
 overlay on top of the current screen. Press `?` or `Esc` to close it.

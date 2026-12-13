@@ -153,3 +153,45 @@ func TestFormatTime(t *testing.T) {
 		}
 	}
 }
+
+func TestNowPlayingViewLiveRadioStream(t *testing.T) {
+	state := PlayerState{
+		Status:      "play",
+		StationName: "WFMU",
+		Title:       "Three Chord Monte",
+		File:        "https://stream0.wfmu.org/freeform-128k",
+		Elapsed:     5*time.Minute + 12*time.Second,
+	}
+	view := NowPlayingView(state, 100)
+	if !strings.Contains(view, "WFMU") {
+		t.Errorf("expected station name in view, got: %q", view)
+	}
+	if !strings.Contains(view, "Three Chord Monte") {
+		t.Errorf("expected ICY title in view, got: %q", view)
+	}
+	if !strings.Contains(view, "LIVE") {
+		t.Errorf("expected LIVE indicator in view, got: %q", view)
+	}
+	if !strings.Contains(view, "5:12") {
+		t.Errorf("expected elapsed time in view, got: %q", view)
+	}
+	if strings.Contains(view, "0:00") {
+		t.Errorf("did not expect 0:00 total duration for live stream, got: %q", view)
+	}
+}
+
+func TestNowPlayingViewLiveStreamWithoutICYTitle(t *testing.T) {
+	state := PlayerState{
+		Status:      "play",
+		StationName: "NTS 1",
+		File:        "https://stream-relay-geo.ntslive.net/stream",
+		Elapsed:     42 * time.Second,
+	}
+	view := NowPlayingView(state, 100)
+	if !strings.Contains(view, "NTS 1") {
+		t.Errorf("expected station name in view, got: %q", view)
+	}
+	if strings.Contains(view, "–") {
+		t.Errorf("did not expect separator when ICY title is empty, got: %q", view)
+	}
+}
