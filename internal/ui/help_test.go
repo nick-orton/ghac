@@ -31,6 +31,15 @@ func TestHelpViewContainsAllGlobalKeys(t *testing.T) {
 	}
 }
 
+func TestHelpViewContainsLibraryUpdateKey(t *testing.T) {
+	h := newHelpScreen()
+	view := h.View()
+
+	if !strings.Contains(view, "Update MPD library from current directory") {
+		t.Error("help view missing Library Navigator 'U' update library entry")
+	}
+}
+
 func TestHelpUpdatePassesThroughMessages(t *testing.T) {
 	h := newHelpScreen()
 	got, cmd := h.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})

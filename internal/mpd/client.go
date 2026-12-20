@@ -170,7 +170,9 @@ func (c *Client) Move(from, to int) error {
 
 // ListInfo lists the contents of the directory at path. Use an empty string
 // for the root of the music library. Playlist entries in the response are
-// skipped. Note: gompd's ListInfo lowercases all attribute keys.
+// skipped. Entries are returned with directories before files, sorted
+// alphabetically by name (case-insensitive). Note: gompd's ListInfo lowercases
+// all attribute keys.
 func (c *Client) ListInfo(path string) ([]DirEntry, error) {
 	var attrs []gompd.Attrs
 	err := c.do(func(cmd *gompd.Client) error {
@@ -207,7 +209,24 @@ func (c *Client) ListInfo(path string) ([]DirEntry, error) {
 		}
 		// playlist entries are skipped
 	}
+	sortDirEntries(entries)
 	return entries, nil
+}
+
+// sortDirEntries orders directory entries with directories before files, and
+// alphabetically by Name (case-insensitive, with case-sensitive tie-breaking)
+// within each group.
+func sortDirEntries(entries []DirEntry) {
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].IsDir != entries[j].IsDir {
+			return entries[i].IsDir
+		}
+		li, lj := strings.ToLower(entries[i].Name), strings.ToLower(entries[j].Name)
+		if li != lj {
+			return li < lj
+		}
+		return entries[i].Name < entries[j].Name
+	})
 }
 
 // Add appends the song or directory at uri to the MPD playback queue.

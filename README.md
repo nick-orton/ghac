@@ -115,6 +115,7 @@ client.
 | `space`      | Toggle selection on entry under cursor     |
 | `x`          | Remove selected file(s) from playlist      |
 | `enter`      | Enqueue selected entries (or cursor entry) |
+| `U`          | Update MPD library from current directory  |
 
 **Radio (4)** — Browse, tune into, and manage internet radio stations stored on
 the MPD server as `radio: <Name>` stored playlists (synced automatically across

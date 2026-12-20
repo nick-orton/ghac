@@ -69,6 +69,7 @@ func (s helpScreen) View() string {
 	b.WriteString(helpRow("space", "Toggle selection on entry under cursor"))
 	b.WriteString(helpRow("x", "Remove selected file(s) from playlist (skips dirs / unqueued)"))
 	b.WriteString(helpRow("enter", "Enqueue selected entries (or cursor entry if none selected)"))
+	b.WriteString(helpRow("U", "Update MPD library from current directory"))
 	b.WriteString("\n")
 
 	b.WriteString(styleHelpSection.Render("Radio"))
